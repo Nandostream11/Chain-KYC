@@ -161,6 +161,8 @@ Chain-KYC/
 # ## 1️⃣ **Deploy Contract** (Admin)
 
 ```
+npm install
+npx hardhat compile
 npm run deploy
 ```
 
