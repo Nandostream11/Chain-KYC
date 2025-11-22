@@ -1,5 +1,7 @@
 require("dotenv").config();
-const argv = require("minimist")(process.argv.slice(2));
+const argv = require("minimist")(process.argv.slice(2),{
+  string: ["subject"]
+});
 
 async function main() {
   const rpc = process.env.RPC_URL;

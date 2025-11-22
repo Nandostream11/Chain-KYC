@@ -1,18 +1,23 @@
-const ethers = require("hardhat");
+// scripts/deploy.cjs
+require("dotenv").config();
+const { ethers } = require("hardhat");
+const fs = require("fs");
+const path = require("path");
 
 async function main() {
-  const [deployer] = await ethers.getSigners();
-  console.log("Deploying with:", deployer.address);
+  const admin = process.env.ADMIN;
+
+  const verifierPath = path.resolve("verifier.cjs");
+  const verifierCode = fs.readFileSync(verifierPath, "utf8");
+  const codeHash = ethers.keccak256(ethers.toUtf8Bytes(verifierCode));
+
+  console.log("Verifier codeHash:", codeHash);
 
   const KYC = await ethers.getContractFactory("KYC");
-  const kyc = await KYC.deploy(deployer.address);   // constructor(admin)
+  const kyc = await KYC.deploy(admin, codeHash);
 
-  await kyc.waitForDeployment();  // ethers v6 replacement for .deployed()
-
+  await kyc.waitForDeployment();
   console.log("KYC deployed at:", await kyc.getAddress());
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+main().catch(console.error);

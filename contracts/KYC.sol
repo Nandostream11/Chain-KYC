@@ -19,7 +19,8 @@ contract KYC is AccessControl {
         address subject;
         string metadataCID;
         string reportCID;
-        bytes32 verificationHash; // ⭐ NEW
+        bytes32 verificationHash;
+        bytes32 codeHash;
         KYCStatus status;
         RiskLevel risk;
         uint256 createdAt;
@@ -31,22 +32,28 @@ contract KYC is AccessControl {
     mapping(address => uint256) public idBySubject;
     mapping(RiskLevel => uint256) public renewalInterval;
 
-    // ⭐ UPDATED EVENTS
+    // New: approved verifier code hash (admin sets this)
+    bytes32 public approvedVerifierCodeHash;
+
     event KYCCreated(uint256 indexed id, address indexed subject, RiskLevel risk, string metadataCID);
     event KYCSubmitted(uint256 indexed id, address indexed subject, string metadataCID);
-    event KYCVerified(uint256 indexed id, address indexed verifier, string reportCID, bytes32 verificationHash, uint256 nextRenewal);
-    event KYCRejected(uint256 indexed id, address indexed verifier, string reasonCID, bytes32 verificationHash);
+    event KYCVerified(uint256 indexed id, address indexed verifier, string reportCID, bytes32 verificationHash, bytes32 codeHash, uint256 nextRenewal);
+    event KYCRejected(uint256 indexed id, address indexed verifier, string reasonCID, bytes32 verificationHash, bytes32 codeHash);
     event KYCRevoked(uint256 indexed id, address indexed admin, string reasonCID);
     event RiskIntervalUpdated(RiskLevel indexed risk, uint256 intervalSeconds);
     event RiskLevelUpdated(uint256 indexed id, RiskLevel oldRisk, RiskLevel newRisk);
 
-    constructor(address admin) {
+    constructor(address admin, bytes32 initialCodeHash) {
+        require(admin != address(0), "Invalid admin");
         _setupRole(ADMIN_ROLE, admin);
         _setupRole(VERIFIER_ROLE, admin);
+        approvedVerifierCodeHash = initialCodeHash;
+        
         renewalInterval[RiskLevel.Low] = 365 days;
         renewalInterval[RiskLevel.Medium] = 180 days;
         renewalInterval[RiskLevel.High] = 90 days;
     }
+
 
     modifier existingRecord(uint256 kycId) {
         require(kycById[kycId].id != 0, "KYC: record does not exist");
@@ -58,12 +65,18 @@ contract KYC is AccessControl {
         _;
     }
 
+    // Admin: set the approved verifier code hash (bytes32)
+    function setApprovedVerifierCodeHash(bytes32 codeHash) external onlyRole(ADMIN_ROLE) {
+        approvedVerifierCodeHash = codeHash;
+    }
+
     function createKYCRecord(address subject, RiskLevel risk, string calldata initialMetadataCID)
         external
         onlyRole(ADMIN_ROLE)
         returns (uint256)
     {
-        require(idBySubject[subject] == 0, "KYC: record exists");
+        require(subject != address(0), "Invalid subject");
+        require(idBySubject[subject] == 0, "KYC: record already exists for subject");
 
         _kycIds.increment();
         uint256 newId = _kycIds.current();
@@ -73,7 +86,8 @@ contract KYC is AccessControl {
             subject: subject,
             metadataCID: initialMetadataCID,
             reportCID: "",
-            verificationHash: bytes32(0), // ⭐ NEW
+            verificationHash: bytes32(0),
+            codeHash: bytes32(0),
             status: bytes(initialMetadataCID).length > 0 ? KYCStatus.Pending : KYCStatus.None,
             risk: risk,
             createdAt: block.timestamp,
@@ -115,41 +129,44 @@ contract KYC is AccessControl {
         return id;
     }
 
-    // ⭐ UPDATED
-    function verifyKYC(address subject, string calldata reportCID, bytes32 verificationHash)
+    /**
+     * Verifier provides reportCID + verificationHash + codeHash.
+     * contract ensures provided codeHash equals approvedVerifierCodeHash.
+     */
+    function verifyKYC(address subject, string calldata reportCID, bytes32 verificationHash, bytes32 codeHash)
         external
         onlyRole(VERIFIER_ROLE)
         hasRecordFor(subject)
     {
+        require(approvedVerifierCodeHash == bytes32(0) || codeHash == approvedVerifierCodeHash, "KYC: codeHash not approved");
+
         uint256 id = idBySubject[subject];
         KYCRecord storage rec = kycById[id];
-
         rec.reportCID = reportCID;
-        rec.verificationHash = verificationHash; // ⭐ NEW
+        rec.verificationHash = verificationHash;
+        rec.codeHash = codeHash;
         rec.status = KYCStatus.Verified;
         rec.updatedAt = block.timestamp;
-
         uint256 interval = renewalInterval[rec.risk];
         rec.nextRenewal = interval > 0 ? block.timestamp + interval : 0;
-
-        emit KYCVerified(id, msg.sender, reportCID, verificationHash, rec.nextRenewal);
+        emit KYCVerified(id, msg.sender, reportCID, verificationHash, codeHash, rec.nextRenewal);
     }
 
-    // ⭐ UPDATED
-    function rejectKYC(address subject, string calldata reasonCID, bytes32 verificationHash)
+    function rejectKYC(address subject, string calldata reasonCID, bytes32 verificationHash, bytes32 codeHash)
         external
         onlyRole(VERIFIER_ROLE)
         hasRecordFor(subject)
     {
+        require(approvedVerifierCodeHash == bytes32(0) || codeHash == approvedVerifierCodeHash, "KYC: codeHash not approved");
+
         uint256 id = idBySubject[subject];
         KYCRecord storage rec = kycById[id];
-
         rec.status = KYCStatus.Rejected;
         rec.reportCID = reasonCID;
-        rec.verificationHash = verificationHash; // ⭐ NEW
+        rec.verificationHash = verificationHash;
+        rec.codeHash = codeHash;
         rec.updatedAt = block.timestamp;
-
-        emit KYCRejected(id, msg.sender, reasonCID, verificationHash);
+        emit KYCRejected(id, msg.sender, reasonCID, verificationHash, codeHash);
     }
 
     function revokeKYC(address subject, string calldata reasonCID)
@@ -166,7 +183,6 @@ contract KYC is AccessControl {
         emit KYCRevoked(id, msg.sender, reasonCID);
     }
 
-    // (rest unchanged)
     function updateRiskLevel(address subject, RiskLevel newRisk)
         external
         onlyRole(ADMIN_ROLE)
@@ -206,7 +222,8 @@ contract KYC is AccessControl {
     function isDueForRenewal(address subject) external view hasRecordFor(subject) returns (bool) {
         uint256 id = idBySubject[subject];
         uint256 nr = kycById[id].nextRenewal;
-        return (nr != 0 && block.timestamp >= nr);
+        if (nr == 0) return false;
+        return block.timestamp >= nr;
     }
 
     function getRiskLevel(address subject) external view hasRecordFor(subject) returns (RiskLevel) {
