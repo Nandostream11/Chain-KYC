@@ -175,9 +175,11 @@ CONTRACT=<YourContractAddress>
 in your `.env`
 
 ---
+In terminal: 
+ipfs init
+ipfs daemon
 
 # ## 2️⃣ **Create KYC record (Admin)**
-
 ```
 node scripts/createRecord.cjs --subject=<UserAddress> --risk=High --meta=bafyCID123
 ```
