@@ -146,7 +146,7 @@ Chain-KYC/
 │       ├── ocr.cjs
 │       └── verifyPAN.cjs
 │
-├── verifier.js (canonical script)
+├── verifier.cjs (canonical script)
 ├── hardhat.config.cjs
 ├── package.json
 └── README.md
@@ -166,14 +166,13 @@ npx hardhat compile
 npm run deploy
 ```
 
-Copy the deployed contract address and store in:
-
+Copy the deployed contract address and store in your `.env`
 ```
+RPC_URL=<NetworkRPCUrl>
+PRIVATE_KEY=<YourAdminPrivateKey>
+ADMIN=<YourAdminEOAAddress>
 CONTRACT=<YourContractAddress>
 ```
-
-in your `.env`
-
 ---
 In terminal: 
 ipfs init
